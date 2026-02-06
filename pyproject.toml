@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "iflow-mcp_prayanks-mcp-sqlite-server"
+version = "0.1.0"
+description = "SQLite MCP Server with stdio transport"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=1.0.0",
+]
+
+[project.scripts]
+iflow-mcp_prayanks-mcp-sqlite-server = "sqlite_sdio_mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/sqlite_sdio_mcp_server.py",
+    "/README.md",
+]

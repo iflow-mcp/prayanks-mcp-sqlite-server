@@ -7,13 +7,14 @@ This server demonstrates:
   - Exposing table schemas as resources.
   - Providing a read-only SQL query tool.
   - Defining prompt templates for common data analysis tasks.
-  
+
 Logging is extensively used to help trace flow and for debugging purposes.
 """
 
 import sqlite3
 import json
 import logging
+import os
 
 # Import components from the MCP Python SDK (FastMCP and related prompt/message helpers).
 from mcp.server.fastmcp import FastMCP
@@ -34,19 +35,24 @@ logger = logging.getLogger("sqlite_mcp_server")
 # ------------------------------------------------------------------------------
 # Database Setup
 # ------------------------------------------------------------------------------
-# Path to your company’s SQLite database; adjust as needed.
+# Path to your company's SQLite database; adjust as needed.
 #DB_PATH = "/Users/prayank/code/mcp-gpt-implementation/sample_company.db"
-DB_PATH = "/Users/prayank/code/mcp-gpt-implementation/startups.db"
+DB_PATH = os.getenv("SQLITE_DB_PATH", "/Users/prayank/code/mcp-gpt-implementation/startups.db")
 
-try:
-    # Connect to the SQLite database using sqlite3 and set row_factory to
-    # sqlite3.Row so that rows are returned as dictionaries.
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    logger.info(f"Connected to SQLite database at '{DB_PATH}'.")
-except Exception as e:
-    logger.exception(f"Failed to connect to SQLite database: {e}")
-    raise
+conn = None
+
+def get_connection():
+    """Get database connection, creating it if needed."""
+    global conn
+    if conn is None:
+        try:
+            conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            logger.info(f"Connected to SQLite database at '{DB_PATH}'.")
+        except Exception as e:
+            logger.exception(f"Failed to connect to SQLite database: {e}")
+            raise
+    return conn
 
 # ------------------------------------------------------------------------------
 # MCP Server Setup
@@ -64,18 +70,18 @@ logger.info("Initialized MCP server instance with name 'SQLite MCP Server'.")
 def get_table_schema(table: str) -> str:
     """
     MCP Resource to return the CREATE TABLE statement for a specified table in the database.
-    
+
     Args:
         table: The name of the database table.
-        
+
     Returns:
         SQL statement (as a string) describing the table schema, or an error message
         if the table is not found.
     """
     logger.debug(f"Received resource request for schema of table: '{table}'")
     try:
-        # Execute a query to get the SQL for the table schema.
-        cursor = conn.execute(
+        db = get_connection()
+        cursor = db.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
         )
         row = cursor.fetchone()
@@ -96,13 +102,14 @@ def get_table_schema(table: str) -> str:
 def list_table_schemas() -> str:
     """
     MCP Resource that returns a JSON-formatted object containing the schema for all tables.
-    
+
     Returns:
         A JSON string mapping table names to their corresponding CREATE TABLE statements.
     """
     logger.debug("Received resource request for listing all table schemas.")
     try:
-        cursor = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table'")
+        db = get_connection()
+        cursor = db.execute("SELECT name, sql FROM sqlite_master WHERE type='table'")
         rows = cursor.fetchall()
         # Build a dictionary of table schemas.
         schemas = {row["name"]: row["sql"] for row in rows if row["sql"] is not None}
@@ -124,15 +131,15 @@ def sql_query(query: str) -> str:
     """
     MCP Tool to execute a read-only SQL query. For security, only queries starting with
     SELECT (case insensitive) are allowed.
-    
+
     Args:
         query: A SQL query string provided by the client.
-        
+
     Returns:
         JSON-formatted query results as a string or an error message.
     """
     logger.debug(f"Tool 'sql_query' invoked with query: {query}")
-    
+
     # Enforce read-only queries: only allow queries starting with SELECT.
     query_stripped = query.strip().lower()
     if not query_stripped.startswith("select"):
@@ -141,7 +148,8 @@ def sql_query(query: str) -> str:
         return msg
 
     try:
-        cursor = conn.execute(query)
+        db = get_connection()
+        cursor = db.execute(query)
         rows = cursor.fetchall()
         # Convert query results to a list of dictionaries for JSON serialization.
         result_list = [dict(row) for row in rows]
@@ -162,10 +170,10 @@ def sql_query(query: str) -> str:
 def analyze_table_prompt(table: str) -> list[Message]:
     """
     MCP Prompt that instructs the LLM to analyze a specific table's schema and data.
-    
+
     Args:
         table: Name of the database table to analyze.
-        
+
     Returns:
         A list of prompt messages for the language model.
     """
@@ -181,10 +189,10 @@ def analyze_table_prompt(table: str) -> list[Message]:
 def describe_query_prompt(query: str) -> list[Message]:
     """
     MCP Prompt that generates a description of what a given SQL query does and suggests improvements.
-    
+
     Args:
         query: The SQL query to be described.
-    
+
     Returns:
         A list of messages forming a prompt for the language model.
     """
@@ -203,13 +211,22 @@ def describe_query_prompt(query: str) -> list[Message]:
 # The server is run using the default stdio transport. This mode is suitable for local
 # development and testing, and can be used with MCP Inspector or integrated into a host like
 # Claude Desktop.
-if __name__ == "__main__":
+
+def main():
+    """Main entry point for the MCP server."""
     logger.info("Starting MCP server...")
     try:
+        # Initialize connection
+        get_connection()
         mcp.run()
     except Exception as e:
         logger.exception(f"MCP server terminated unexpectedly: {e}")
     finally:
-        # Optional: close the database connection on server shutdown.
-        conn.close()
-        logger.info("Database connection closed. MCP server shutdown complete.")
+        # Close the database connection on server shutdown.
+        global conn
+        if conn is not None:
+            conn.close()
+            logger.info("Database connection closed. MCP server shutdown complete.")
+
+if __name__ == "__main__":
+    main()
